@@ -25,7 +25,7 @@ export async function GET(req) {
 
   const gardener = await prisma.gardener.findUnique({
     where: { id: payload.gardenerId },
-    select: { id: true, name: true, phone: true, works: true, inventory: true, preparations: true, skills: true }
+    select: { id: true, name: true, phone: true, works: true, inventory: true, preparations: true, skills: true, writeoffPercent: true }
   });
 
   if (!gardener) return NextResponse.json({ error: 'Садовник не найден' }, { status: 404 });

@@ -10,6 +10,7 @@ import ChatNavLink from '@/components/ChatNavLink';
 import SettingsMenu from '@/components/SettingsMenu';
 import apiFetch from '@/lib/apiFetch';
 import { clientNotify } from '@/lib/clientNotify';
+import { DEFAULT_GARDENER_PERCENT } from '@/lib/money';
 import { saveCache, getCache, activateOfflineSession, resolveOfflineRoleFromCaches, isOfflineSessionValid, touchOfflineSession, requestStoragePersistence } from '@/lib/offlineStore';
 import { enqueueAction, getQueue, syncQueue, getQueueStats, retryConflicts, removeFromQueue } from '@/lib/offlineQueue';
 import { compressImage } from '@/lib/imageCompress';
@@ -4158,7 +4159,7 @@ export default function AdminDashboard() {
                       let salary = formData.employeeSalary;
                       let share = formData.companyShare;
                       if (gardener && formData.priceFact > 0) {
-                        const gPercent = gardener.writeoffPercent && Number(gardener.writeoffPercent) > 0 ? Number(gardener.writeoffPercent) : 64.5;
+                        const gPercent = gardener.writeoffPercent && Number(gardener.writeoffPercent) > 0 ? Number(gardener.writeoffPercent) : DEFAULT_GARDENER_PERCENT;
                         const ratio = gPercent > 1 ? gPercent / 100 : gPercent;
                         const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
                         salary = round2(formData.priceFact * ratio);

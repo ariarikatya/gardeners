@@ -11,6 +11,7 @@ import ChatNavLink from '@/components/ChatNavLink';
 import SettingsMenu from '@/components/SettingsMenu';
 import apiFetch from '@/lib/apiFetch';
 import { uploadImageWithRetry } from '@/lib/uploadClient';
+import { DEFAULT_GARDENER_PERCENT } from '@/lib/money';
 import { saveCache, getCache, activateOfflineSession, resolveOfflineRoleFromCaches, isOfflineSessionValid, touchOfflineSession, requestStoragePersistence } from '@/lib/offlineStore';
 import { enqueueAction, getQueue, syncQueue, getQueueStats, retryConflicts, removeFromQueue } from '@/lib/offlineQueue';
 import { compressImage } from '@/lib/imageCompress';
@@ -1232,8 +1233,8 @@ export default function LeaderDashboard() {
                             min="0"
                             max="100"
                             step="1"
-                            value={g.bonusPercent ?? g.bonusPercent === 0 ? g.bonusPercent : ''}
-                            onChange={(e) => updateGardenerField(g.id, 'bonusPercent', Number(e.target.value))}
+                            value={g.writeoffPercent && Number(g.writeoffPercent) > 0 ? 100 - Number(g.writeoffPercent) : 100 - DEFAULT_GARDENER_PERCENT}
+                            onChange={(e) => updateGardenerField(g.id, 'writeoffPercent', 100 - Number(e.target.value || 0))}
                             className="w-20 border border-slate-300 rounded-lg px-2 py-1.5 mb-2"
                             placeholder="%"
                           />
@@ -1241,7 +1242,6 @@ export default function LeaderDashboard() {
                             onClick={async () => {
                               const payload = {
                                 id: g.id,
-                                bonusPercent: g.bonusPercent,
                                 finePercent: g.finePercent,
                                 writeoffPercent: g.writeoffPercent
                               };

@@ -10,6 +10,7 @@ import ChatNavLink from '@/components/ChatNavLink';
 import SettingsMenu from '@/components/SettingsMenu';
 import apiFetch, { getNormalizedUrlCacheKey } from '@/lib/apiFetch';
 import { clientNotify } from '@/lib/clientNotify';
+import { DEFAULT_GARDENER_PERCENT } from '@/lib/money';
 import { saveCache, getCache, filterOrdersForOffline, activateOfflineSession, resolveOfflineRoleFromCaches, isOfflineSessionValid, touchOfflineSession, requestStoragePersistence } from '@/lib/offlineStore';
 import { enqueueAction, getQueue, syncQueue, compressImageToBlob } from '@/lib/offlineQueue';
 import { compressImage } from '@/lib/imageCompress';
@@ -3129,7 +3130,7 @@ export default function GardenerDashboard() {
                       className="mt-1 block w-full border border-slate-300 rounded-lg p-2"
                     />
                     {factAmount && parseFloat(factAmount) > 0 && gardenerProfile && (() => {
-                      const rawPercent = gardenerProfile.writeoffPercent && Number(gardenerProfile.writeoffPercent) > 0 ? Number(gardenerProfile.writeoffPercent) : 64.5;
+                      const rawPercent = gardenerProfile.writeoffPercent && Number(gardenerProfile.writeoffPercent) > 0 ? Number(gardenerProfile.writeoffPercent) : DEFAULT_GARDENER_PERCENT;
                       const ratio = rawPercent > 1 ? rawPercent / 100 : rawPercent;
                       const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
                       const salary = round2(parseFloat(factAmount) * ratio);
