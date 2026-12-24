@@ -923,13 +923,14 @@ export async function PUT(req) {
                } catch (e) { console.error('[external-amocrm] photo note failed:', e.message); }
                // task reminder
                try {
-                 const tasksRes = await amoApi.apiRequest(`/api/v4/tasks?filter[lead_id]=${amoLeadId}&limit=50`);
-                 const existingTasks = tasksRes?._embedded?.tasks || [];
-                 const hasReminder = existingTasks.some(t => String(t.text || '').startsWith('Связаться с клиентом через год'));
-                 if (!hasReminder) {
-                   const deadline = Date.now() + 365 * 24 * 60 * 60 * 1000;
-                   await amoApi.apiRequest('/api/v4/tasks', { method: 'POST', body: JSON.stringify([{ task_type_id: 1, text: 'Связаться с клиентом через год: повторная обрезка/обслуживание', deadline, lead_id: Number(amoLeadId) }]) });
-                 }
+                  const leadRes = await amoApi.apiRequest(`/api/v4/leads/${amoLeadId}`);
+                  const responsibleUserId = leadRes?.responsible_user_id;
+                  const tasksRes = await amoApi.apiRequest(`/api/v4/tasks?filter[entity_id]=${amoLeadId}&filter[entity_type]=leads&limit=50`);
+                  const existingTasks = tasksRes?._embedded?.tasks || [];
+                  const hasReminder = existingTasks.some(t => String(t.text || '').startsWith('Связаться с клиентом через год'));
+                  if (!hasReminder) {
+                    await amoApi.apiRequest('/api/v4/tasks', { method: 'POST', body: JSON.stringify([{ task_type_id: 1, text: 'Связаться с клиентом через год: повторная обрезка/обслуживание', complete_till: Math.floor((Date.now() + 365*24*60*60*1000)/1000), entity_id: Number(amoLeadId), entity_type: 'leads', responsible_user_id: responsibleUserId }]) });
+                  }
                } catch (e) { console.error('[external-amocrm] task failed:', e.message); }
              }
            } catch (e) {
@@ -940,10 +941,11 @@ export async function PUT(req) {
 
       if (amoLeadId) {
         const finalStatus = updateData.status || existing.status;
-        const budget = finalStatus === 'Выполнен' ? (targetPriceFact || targetPriceContract) : targetPriceContract;
-        try {
-          await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(amoLeadId), budget }]) });
-        } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
+         const budget = finalStatus === 'Выполнен' ? Number(targetPriceFact || targetPriceContract || 0) : Number(targetPriceContract || 0);
+         console.log('[external-amocrm] budget', budget);
+         try {
+           await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(amoLeadId), budget }]) });
+         } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
       }
 
       if (amoLeadId && updateData.gardenerId !== undefined && updateData.gardenerId !== existing?.gardenerId) {

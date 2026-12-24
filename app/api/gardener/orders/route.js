@@ -202,6 +202,7 @@ export async function PUT(req) {
         await amoApi.updateLeadStage(updated.amoDealId, svc, 'complete');
         try {
           const budget = Number(updated.priceFact || updated.priceContract || 0);
+          console.log('[external-amocrm] budget', budget);
           await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(updated.amoDealId), budget }]) });
         } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
         try {
@@ -224,12 +225,13 @@ export async function PUT(req) {
         } catch (e) { console.error('[external-amocrm] photo note failed:', e.message); }
         // task reminder
         try {
-          const tasksRes = await amoApi.apiRequest(`/api/v4/tasks?filter[lead_id]=${updated.amoDealId}&limit=50`);
+          const leadRes = await amoApi.apiRequest(`/api/v4/leads/${updated.amoDealId}`);
+          const responsibleUserId = leadRes?.responsible_user_id;
+          const tasksRes = await amoApi.apiRequest(`/api/v4/tasks?filter[entity_id]=${updated.amoDealId}&filter[entity_type]=leads&limit=50`);
           const existingTasks = tasksRes?._embedded?.tasks || [];
           const hasReminder = existingTasks.some(t => String(t.text || '').startsWith('Связаться с клиентом через год'));
           if (!hasReminder) {
-            const deadline = Date.now() + 365 * 24 * 60 * 60 * 1000;
-            await amoApi.apiRequest('/api/v4/tasks', { method: 'POST', body: JSON.stringify([{ task_type_id: 1, text: 'Связаться с клиентом через год: повторная обрезка/обслуживание', deadline, lead_id: Number(updated.amoDealId) }]) });
+            await amoApi.apiRequest('/api/v4/tasks', { method: 'POST', body: JSON.stringify([{ task_type_id: 1, text: 'Связаться с клиентом через год: повторная обрезка/обслуживание', complete_till: Math.floor((Date.now() + 365*24*60*60*1000)/1000), entity_id: Number(updated.amoDealId), entity_type: 'leads', responsible_user_id: responsibleUserId }]) });
           }
         } catch (e) { console.error('[external-amocrm] task failed:', e.message); }
       } else if (data.status === 'Перенос') {
