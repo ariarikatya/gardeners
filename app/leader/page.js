@@ -141,7 +141,6 @@ export default function LeaderDashboard() {
     const salary = Number(data.totals?.salary || 0);
     const forecast = Number(data.totals?.forecastRevenue || 0);
     const payout = Number(data.totals?.payout || 0);
-    const estimated = Number(data.totals?.estimated || 0);
     return {
       revenue,
       approvedExpenses,
@@ -149,7 +148,6 @@ export default function LeaderDashboard() {
       salary,
       forecast,
       payout,
-      estimated,
     };
   }, [data]);
 
@@ -1056,7 +1054,7 @@ export default function LeaderDashboard() {
                 <div className="text-[11px] text-slate-500 mt-1">Считается по долям фирмы, штрафам и списаниям по заказам.</div>
               </div>
               <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-                <div className="text-xs uppercase tracking-wide text-slate-500">К выплате</div>
+                <div className="text-xs uppercase tracking-wide text-slate-500">ЗП</div>
                 <div className="text-2xl font-bold text-violet-700 mt-2">{formatMoney(summary.payout)}</div>
                 <div className="text-[11px] text-slate-500 mt-1">ЗП + премии − штрафы − списания.</div>
               </div>
@@ -1082,7 +1080,6 @@ export default function LeaderDashboard() {
                       <th className="px-2 py-1.5 font-semibold">Заказы</th>
                       <th className="px-2 py-1.5 font-semibold">Заработано</th>
                       <th className="px-2 py-1.5 font-semibold">Долг фирме</th>
-                      <th className="px-2 py-1.5 font-semibold">Начислено</th>
                       <th className="px-2 py-1.5 font-semibold">ЗП</th>
                       <th className="px-2 py-1.5 font-semibold">Премия ₽</th>
                       <th className="px-2 py-1.5 font-semibold">Штраф ₽</th>
@@ -1102,7 +1099,6 @@ export default function LeaderDashboard() {
                         <td className="px-2 py-2">{g.totalOrders}</td>
                         <td className="px-2 py-2 text-emerald-700 font-semibold">{formatMoney(g.revenue)}</td>
                         <td className="px-2 py-2 text-rose-700 font-semibold">{formatMoney(g.share)}</td>
-                        <td className="px-2 py-2 text-violet-700 font-semibold">{formatMoney(g.estimated)}</td>
                         <td className="px-2 py-2 text-sky-700 font-bold">{formatMoney(g.payout)}</td>
                         
                         {/* Колонка Премия */}
