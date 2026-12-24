@@ -200,6 +200,38 @@ export async function PUT(req) {
         if (updated.refusalReason) await amoApi.addNoteToLead(updated.amoDealId, 'Отказ: ' + updated.refusalReason);
       } else if (data.status === 'Выполнен' || data.status === 'Выполнено') {
         await amoApi.updateLeadStage(updated.amoDealId, svc, 'complete');
+        try {
+          const budget = Number(updated.priceFact || updated.priceContract || 0);
+          await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(updated.amoDealId), budget }]) });
+        } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
+        try {
+          const g = await prisma.gardener.findUnique({ where: { id: payload.gardenerId } });
+          if (g && g.name) await amoApi.setLeadExecutor(updated.amoDealId, g.name);
+        } catch (e) { console.error('[external-amocrm] executor failed:', e.message); }
+        // photo note
+        try {
+          const parse = (v) => { try { return Array.isArray(v) ? v : (typeof v === 'string' ? JSON.parse(v) : []); } catch { return []; } };
+          const before = parse(updated.photoBefore); const after = parse(updated.photoAfter); const act = parse(updated.photoAct);
+          const base = 'https://anemonagro.ru';
+          const beforeUrls = before.filter(Boolean).map(p => base + p);
+          const afterUrls = after.filter(Boolean).map(p => base + p);
+          const actUrls = act.filter(Boolean).map(p => base + p);
+          const groups = [];
+          if (beforeUrls.length) groups.push('До: ' + beforeUrls.join(', '));
+          if (afterUrls.length) groups.push('После: ' + afterUrls.join(', '));
+          if (actUrls.length) groups.push('Акт: ' + actUrls.join(', '));
+          if (groups.length) await amoApi.addNoteToLead(updated.amoDealId, 'Фотоотчёт и акт: ' + groups.join(' | '));
+        } catch (e) { console.error('[external-amocrm] photo note failed:', e.message); }
+        // task reminder
+        try {
+          const tasksRes = await amoApi.apiRequest(`/api/v4/tasks?filter[lead_id]=${updated.amoDealId}&limit=50`);
+          const existingTasks = tasksRes?._embedded?.tasks || [];
+          const hasReminder = existingTasks.some(t => String(t.text || '').startsWith('Связаться с клиентом через год'));
+          if (!hasReminder) {
+            const deadline = Date.now() + 365 * 24 * 60 * 60 * 1000;
+            await amoApi.apiRequest('/api/v4/tasks', { method: 'POST', body: JSON.stringify([{ task_type_id: 1, text: 'Связаться с клиентом через год: повторная обрезка/обслуживание', deadline, lead_id: Number(updated.amoDealId) }]) });
+          }
+        } catch (e) { console.error('[external-amocrm] task failed:', e.message); }
       } else if (data.status === 'Перенос') {
         // При запросе переноса можно добавить заметку
         if (data.transferRequestedDate) await amoApi.addNoteToLead(updated.amoDealId, 'Запрошен перенос на: ' + new Date(data.transferRequestedDate).toISOString().split('T')[0]);

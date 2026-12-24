@@ -887,19 +887,59 @@ export async function PUT(req) {
         }
 
         if (action) {
-          const svc = order.serviceId ? await prisma.service.findUnique({ where: { id: order.serviceId } }) : null;
-          const serviceName = svc ? svc.name : existing?.service?.name || '';
-          try {
-            await amoApi.updateLeadStage(amoLeadId, serviceName, action);
-            console.log(`✅ AmoCRM lead stage updated for order ${order.id}: ${action}`);
-            if (action === 'refusal') {
-              const reason = updateData.refusalReason || order.refusalReason || '';
-              if (reason) await amoApi.addNoteToLead(amoLeadId, 'Отказ: ' + reason);
-            }
-          } catch (e) {
-            console.error(`[external-amocrm] AmoCRM status update failed for order ${order.id}:`, e.message);
-          }
-        }
+           const svc = order.serviceId ? await prisma.service.findUnique({ where: { id: order.serviceId } }) : null;
+           const serviceName = svc ? svc.name : existing?.service?.name || '';
+           try {
+             await amoApi.updateLeadStage(amoLeadId, serviceName, action);
+             console.log(`✅ AmoCRM lead stage updated for order ${order.id}: ${action}`);
+             // budget patch
+             try {
+               // For non-complete keep contract price; for refusal keep existing contract (do not switch to fact)
+               const b = (action === 'complete') ? Number((updateData.priceFact ?? order.priceFact ?? existing?.priceFact) || (updateData.priceContract ?? order.priceContract ?? existing?.priceContract) || 0) : Number((updateData.priceContract ?? order.priceContract ?? existing?.priceContract) || 0);
+               await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(amoLeadId), budget: b }]) });
+             } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
+             if (action === 'refusal') {
+               const reason = updateData.refusalReason || order.refusalReason || '';
+               if (reason) await amoApi.addNoteToLead(amoLeadId, 'Отказ: ' + reason);
+             }
+             if (action === 'complete') {
+               // executor
+               try {
+                 const gId = order.gardenerId || existing?.gardenerId;
+                 if (gId) {
+                   const g = await prisma.gardener.findUnique({ where: { id: gId } });
+                   if (g && g.name) await amoApi.setLeadExecutor(amoLeadId, g.name);
+                 }
+               } catch (e) { console.error('[external-amocrm] executor failed:', e.message); }
+               // photo note
+               try {
+                 const parse = (v) => { try { return Array.isArray(v) ? v : (typeof v === 'string' ? JSON.parse(v) : []); } catch { return []; } };
+                 const before = parse(order.photoBefore); const after = parse(order.photoAfter); const act = parse(order.photoAct);
+                 const base = 'https://anemonagro.ru';
+                 const bu = before.filter(Boolean).map(p => base + p);
+                 const au = after.filter(Boolean).map(p => base + p);
+                 const uu = act.filter(Boolean).map(p => base + p);
+                 const groups = [];
+                 if (bu.length) groups.push('До: ' + bu.join(', '));
+                 if (au.length) groups.push('После: ' + au.join(', '));
+                 if (uu.length) groups.push('Акт: ' + uu.join(', '));
+                 if (groups.length) await amoApi.addNoteToLead(amoLeadId, 'Фотоотчёт и акт: ' + groups.join(' | '));
+               } catch (e) { console.error('[external-amocrm] photo note failed:', e.message); }
+               // task reminder
+               try {
+                 const tasksRes = await amoApi.apiRequest(`/api/v4/tasks?filter[lead_id]=${amoLeadId}&limit=50`);
+                 const existingTasks = tasksRes?._embedded?.tasks || [];
+                 const hasReminder = existingTasks.some(t => String(t.text || '').startsWith('Связаться с клиентом через год'));
+                 if (!hasReminder) {
+                   const deadline = Date.now() + 365 * 24 * 60 * 60 * 1000;
+                   await amoApi.apiRequest('/api/v4/tasks', { method: 'POST', body: JSON.stringify([{ task_type_id: 1, text: 'Связаться с клиентом через год: повторная обрезка/обслуживание', deadline, lead_id: Number(amoLeadId) }]) });
+                 }
+               } catch (e) { console.error('[external-amocrm] task failed:', e.message); }
+             }
+           } catch (e) {
+             console.error(`[external-amocrm] AmoCRM status update failed for order ${order.id}:`, e.message);
+           }
+         }
       }
 
       if (false && updateData.status === 'Отменен' && amoLeadId) { // отключено: теперь обрабатывается action='refusal' выше
