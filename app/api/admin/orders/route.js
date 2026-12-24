@@ -471,6 +471,22 @@ export async function POST(req) {
       noteParts.push('Дата визита: ' + orderDate.toISOString().split('T')[0]);
       noteParts.push('Смотреть в CRM садовников: ' + ADMIN_PANEL_URL);
 
+      let serviceIdList = [];
+      if (serviceId) serviceIdList.push(serviceId);
+      if (serviceIds) {
+        try {
+          const parsed = typeof serviceIds === 'string' ? JSON.parse(serviceIds) : serviceIds;
+          if (Array.isArray(parsed)) serviceIdList.push(...parsed.filter(Boolean));
+          else if (typeof parsed === 'string' && parsed.trim()) serviceIdList.push(parsed.trim());
+        } catch (e) {}
+      }
+      serviceIdList = [...new Set(serviceIdList.filter(Boolean))];
+      let serviceNames = [];
+      if (serviceIdList.length > 0) {
+        const svcs = await prisma.service.findMany({ where: { id: { in: serviceIdList } }, select: { name: true } });
+        serviceNames = svcs.map((s) => s.name).filter(Boolean);
+      }
+
       const amoParams = {
         clientName: clientName,
         clientPhone: clientPhone,
@@ -479,6 +495,7 @@ export async function POST(req) {
         address: address || undefined,
         services: serviceName || undefined,
         serviceName: serviceName || undefined,
+        serviceNames: serviceNames,
         executor: gardenerName || undefined,
         approxWhere: district || undefined,
         priceContract: priceContract || undefined,
@@ -493,6 +510,9 @@ export async function POST(req) {
             data: { amoDealId: String(apiRes.leadId) },
           });
           console.log(`✅ [POST /api/admin/orders] Создан лид v4 (${apiRes.leadId}) с контактом (${apiRes.contactId})`);
+          try {
+            if (serviceNames.length > 0) await amoApi.setLeadWorkTypes(apiRes.leadId, serviceNames, order.status || 'Новый заказ');
+          } catch (e) { console.error('[external-amocrm] worktypes failed:', e.message); }
         }
       } catch (apiErr) {
         console.warn('⚠️ [POST /api/admin/orders] Ошибка API v4, применяю fallback через веб-форму:', apiErr.message);
@@ -904,7 +924,7 @@ export async function PUT(req) {
                  const gId = order.gardenerId || existing?.gardenerId;
                  if (gId) {
                    const g = await prisma.gardener.findUnique({ where: { id: gId } });
-                   if (g && g.name) await amoApi.setLeadExecutor(amoLeadId, g.name);
+                    if (g && g.name) await amoApi.setLeadExecutor(amoLeadId, g.name, updateData.status);
                  }
                } catch (e) { console.error('[external-amocrm] executor failed:', e.message); }
                // photo note
@@ -941,17 +961,34 @@ export async function PUT(req) {
 
       if (amoLeadId) {
         const finalStatus = updateData.status || existing.status;
-         const budget = finalStatus === 'Выполнен' ? Number(targetPriceFact || targetPriceContract || 0) : Number(targetPriceContract || 0);
-         console.log('[external-amocrm] budget', budget);
-         try {
-           await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(amoLeadId), budget }]) });
-         } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
+        const price = finalStatus === 'Выполнен' ? Number(targetPriceFact || targetPriceContract || 0) : Number(targetPriceContract || 0);
+        try {
+          await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(amoLeadId), price }]) });
+          console.log('[external-amocrm] price', amoLeadId, price, finalStatus);
+        } catch (e) { console.error('[external-amocrm] price patch failed:', e.message); }
+
+        try {
+          let wIdList = [];
+          if (order.serviceId) wIdList.push(order.serviceId);
+          if (order.serviceIds) {
+            try {
+              const parsed = typeof order.serviceIds === 'string' ? JSON.parse(order.serviceIds) : order.serviceIds;
+              if (Array.isArray(parsed)) wIdList.push(...parsed.filter(Boolean));
+            } catch (e) {}
+          }
+          wIdList = [...new Set(wIdList.filter(Boolean))];
+          if (wIdList.length > 0) {
+            const wSvcs = await prisma.service.findMany({ where: { id: { in: wIdList } }, select: { name: true } });
+            const wNames = wSvcs.map((s) => s.name).filter(Boolean);
+            if (wNames.length > 0) await amoApi.setLeadWorkTypes(amoLeadId, wNames, finalStatus);
+          }
+        } catch (e) { console.error('[external-amocrm] worktypes failed:', e.message); }
       }
 
       if (amoLeadId && updateData.gardenerId !== undefined && updateData.gardenerId !== existing?.gardenerId) {
         try {
           const g = await prisma.gardener.findUnique({ where: { id: updateData.gardenerId } });
-          if (g && g.name) await amoApi.setLeadExecutor(amoLeadId, g.name);
+          if (g && g.name) await amoApi.setLeadExecutor(amoLeadId, g.name, updateData.status);
         } catch (e) { console.error('[external-amocrm] executor failed:', e.message); }
       }
 

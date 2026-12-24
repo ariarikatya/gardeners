@@ -201,14 +201,18 @@ export async function PUT(req) {
       } else if (data.status === 'Выполнен' || data.status === 'Выполнено') {
         await amoApi.updateLeadStage(updated.amoDealId, svc, 'complete');
         try {
-          const budget = Number(updated.priceFact || updated.priceContract || 0);
-          console.log('[external-amocrm] budget', budget);
-          await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(updated.amoDealId), budget }]) });
-        } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
+          const price = Number(updated.priceFact || updated.priceContract || 0);
+          await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(updated.amoDealId), price }]) });
+          console.log('[external-amocrm] price', updated.amoDealId, price, 'Выполнен');
+        } catch (e) { console.error('[external-amocrm] price patch failed:', e.message); }
         try {
           const g = await prisma.gardener.findUnique({ where: { id: payload.gardenerId } });
-          if (g && g.name) await amoApi.setLeadExecutor(updated.amoDealId, g.name);
+          if (g && g.name) await amoApi.setLeadExecutor(updated.amoDealId, g.name, 'Выполнен');
         } catch (e) { console.error('[external-amocrm] executor failed:', e.message); }
+        try {
+          const workTypes = svc ? [svc] : [];
+          if (workTypes.length > 0) await amoApi.setLeadWorkTypes(updated.amoDealId, workTypes, 'Выполнен');
+        } catch (e) { console.error('[external-amocrm] worktypes failed:', e.message); }
         // photo note
         try {
           const parse = (v) => { try { return Array.isArray(v) ? v : (typeof v === 'string' ? JSON.parse(v) : []); } catch { return []; } };
