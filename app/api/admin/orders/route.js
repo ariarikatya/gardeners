@@ -896,6 +896,23 @@ export async function PUT(req) {
         }
       }
 
+      // F9: обновить поля контакта при изменении clientPhone/address/district
+      try {
+        const changed = updateData.clientPhone !== undefined || updateData.address !== undefined || updateData.district !== undefined;
+        if (changed && amoLeadId) {
+          const leadRes = await amoApi.apiRequest(`/api/v4/leads/${amoLeadId}?with=contacts`);
+          const contactId = leadRes?._embedded?.contacts?.[0]?.id;
+          if (contactId) {
+            await amoApi.setContactClientFields(contactId, {
+              phone: order.clientPhone || existing?.clientPhone,
+              address: order.address || existing?.address,
+              district: order.district || existing?.district,
+            });
+          }
+        }
+      } catch (e) {
+        console.error('[external-amocrm] setContactClientFields failed:', e.message);
+      }
       if (amoLeadId && updateData.status && existing && existing.status !== updateData.status) {
         let action = null;
         if (updateData.status === 'Отказ' || updateData.status === 'Отменен') action = 'refusal';
