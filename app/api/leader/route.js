@@ -75,20 +75,11 @@ export async function GET(req) {
       .filter((value) => value === 'GARDENER' || value === 'COMPANY');
   };
 
+  const completedOrdersAll = orders.filter((o) => o.status === 'Выполнен');
   const totalRevenue = round2(orders.reduce((sum, o) => sum + Number(o.priceFact || 0), 0));
+  const completedRevenue = round2(completedOrdersAll.reduce((sum, o) => sum + Number(o.priceFact || 0), 0));
   const totalContract = round2(orders.reduce((sum, o) => sum + Number(o.priceContract || 0), 0));
   const totalSalary = round2(orders.reduce((sum, o) => sum + Number(o.employeeSalary || 0), 0));
-  const completedCashOrders = orders.filter(o => o.status === 'Выполнен' && o.isCash !== false);
-  const totalCompanyShare = round2(completedCashOrders.reduce((sum, o) => {
-    let share = Number(o.companyShare || 0);
-    if (share <= 0) {
-      const price = Number(o.priceFact || o.priceContract || 0);
-      const g = gardeners.find(item => item.id === o.gardenerId);
-      const split = calculateOrderSplit(price, g?.writeoffPercent);
-      share = split.companyShare;
-    }
-    return round2(sum + share);
-  }, 0));
 
   const operations = await prisma.operation.findMany({ where: { createdAt: { gte: start, lte: end } } });
   const approvedExpenses = operations
@@ -108,35 +99,6 @@ export async function GET(req) {
     const earned = round2(completedOrders.reduce((sum, o) => sum + Number(o.priceFact || 0), 0));
     const contract = round2(gardenerOrders.reduce((sum, o) => sum + Number(o.priceContract || 0), 0));
     const salary = round2(gardenerOrders.reduce((sum, o) => sum + Number(o.employeeSalary || 0), 0));
-    const share = round2(completedOrders
-      .filter(o => o.isCash !== false)
-      .reduce((sum, o) => {
-        let sh = Number(o.companyShare || 0);
-        if (sh <= 0) {
-          const price = Number(o.priceFact || o.priceContract || 0);
-          const split = calculateOrderSplit(price, gardener.writeoffPercent);
-          sh = split.companyShare;
-        }
-        return round2(sum + sh);
-      }, 0));
-    const paidToGardener = round2(completedOrders.reduce((sum, o) => {
-      const targets = normalizePaidTargets(o.paidTo);
-      const hasGardenerPayment = targets.includes('GARDENER') || (!targets.length && o.paid);
-      return sum + (hasGardenerPayment ? Number(o.priceFact || o.priceContract || 0) : 0);
-    }, 0));
-    const paidToCompany = round2(completedOrders.reduce((sum, o) => {
-      const targets = normalizePaidTargets(o.paidTo);
-      return sum + (targets.includes('COMPANY') ? Number(o.priceFact || o.priceContract || 0) : 0);
-    }, 0));
-    const estimated = round2(pendingOrders.reduce((sum, o) => {
-      const price = Number(o.priceContract || o.priceFact || 0);
-      if (price <= 0) return sum;
-      if (o.companyShare > 0) return round2(sum + Number(o.companyShare));
-      if (o.employeeSalary > 0) return round2(sum + Math.max(price - Number(o.employeeSalary), 0));
-      const split = calculateOrderSplit(price, gardener.writeoffPercent);
-      return round2(sum + split.companyShare);
-    }, 0));
-
     const ops = opsByGardener[gardener.id] || [];
     const bonusOps = ops.filter(op => op.type === 'bonus').reduce((s, o) => s + Number(o.amount || 0), 0);
     const fineOps = ops.filter(op => op.type === 'fine').reduce((s, o) => s + Number(o.amount || 0), 0);
@@ -147,9 +109,39 @@ export async function GET(req) {
     const gardenerApprovedExpenses = ops
       .filter(op => op.type === 'expense' && op.approved)
       .reduce((sum, op) => sum + Number(op.approvedAmount ?? op.amount ?? 0), 0);
-    const revenueWithOps = earned + bonusOps + gardenerApprovedExpenses;
-    const shareWithOps = share + fineOps + writeoffOps;
-    const payoutWithOps = Math.max(revenueWithOps - shareWithOps - paidToGardener - paidToCompany, 0);
+
+    const baseShare = round2(completedOrders
+      .filter((o) => !normalizePaidTargets(o.paidTo).includes('COMPANY'))
+      .reduce((sum, o) => {
+        let sh = Number(o.companyShare || 0);
+        if (sh <= 0) {
+          const price = Number(o.priceFact || o.priceContract || 0);
+          const split = calculateOrderSplit(price, gardener.writeoffPercent);
+          sh = split.companyShare;
+        }
+        return round2(sum + sh);
+      }, 0));
+    const share = round2(baseShare + fineOps - writeoffOps);
+
+    const payout = round2(
+      completedOrders
+        .filter((o) => {
+          const targets = normalizePaidTargets(o.paidTo);
+          const hasGardenerPayment = targets.includes('GARDENER') || (targets.length === 0 && o.paid);
+          return !hasGardenerPayment;
+        })
+        .reduce((sum, o) => sum + Number(o.employeeSalary || 0), 0)
+      + bonusOps - fineOps - writeoffOps
+    );
+
+    const estimated = round2(pendingOrders.reduce((sum, o) => {
+      const price = Number(o.priceContract || o.priceFact || 0);
+      if (price <= 0) return sum;
+      if (o.companyShare > 0) return round2(sum + Number(o.companyShare));
+      if (o.employeeSalary > 0) return round2(sum + Math.max(price - Number(o.employeeSalary), 0));
+      const split = calculateOrderSplit(price, gardener.writeoffPercent);
+      return round2(sum + split.companyShare);
+    }, 0));
 
     return {
       id: gardener.id,
@@ -168,37 +160,17 @@ export async function GET(req) {
       salary,
       share,
       estimated,
-      payout: payoutWithOps,
+      payout,
       bonus: bonusOps,
       fine: fineOps,
       writeoff: writeoffOps,
       pendingOperations,
       pendingExpenses,
-      net: revenueWithOps - salary - shareWithOps - gardenerApprovedExpenses,
+      net: round2(earned + bonusOps - salary - baseShare - fineOps - writeoffOps),
     };
   });
 
-  const calcExpectedCompanyRevenue = (order) => {
-    const price = Number(order.priceContract || order.priceFact || 0);
-    if (price <= 0) return 0;
-    if (order.companyShare > 0) return Number(order.companyShare);
-    if (order.employeeSalary > 0) return round2(Math.max(price - Number(order.employeeSalary), 0));
-    const g = gardeners.find(item => item.id === order.gardenerId);
-    const split = calculateOrderSplit(price, g?.writeoffPercent);
-    return split.companyShare;
-  };
-
-  const tomorrow = new Date();
-  tomorrow.setHours(0, 0, 0, 0);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-
-  const futurePendingOrders = orders.filter(o => {
-    if (['Выполнен', 'Отменен', 'Отказ'].includes(o.status)) return false;
-    const orderDate = formatDateInput(o.date);
-    return orderDate.getTime() >= tomorrow.getTime();
-  });
-
-  const forecastRevenue = round2(futurePendingOrders.reduce((sum, o) => sum + calcExpectedCompanyRevenue(o), 0)) || 0;
+  const forecastRevenue = round2(completedOrdersAll.reduce((sum, o) => sum + Number(o.priceContract || 0), 0));
 
   const daysInPeriod = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1);
   const avgDailyRevenue = daysInPeriod > 0 ? (totalRevenue - approvedExpenses) / daysInPeriod : 0;
@@ -210,12 +182,12 @@ export async function GET(req) {
     },
     totals: {
       orders: orders.length,
-      revenue: totalRevenue - approvedExpenses,
+      revenue: completedRevenue,
       grossRevenue: totalRevenue,
       approvedExpenses,
       contract: totalContract,
       salary: totalSalary,
-      companyShare: totalCompanyShare,
+      companyShare: perGardener.reduce((sum, item) => sum + Number(item.share || 0), 0),
       forecastRevenue,
       avgDailyRevenue,
       payout: perGardener.reduce((sum, item) => sum + Number(item.payout || 0), 0),

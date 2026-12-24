@@ -111,6 +111,7 @@ export default function LeaderDashboard() {
   const [data, setData] = useState({ totals: {}, gardeners: [] });
   const [loading, setLoading] = useState(true);
   const fetchSeqRef = useRef(0);
+  const silentFetchSeqRef = useRef(0);
   const [savingId, setSavingId] = useState(null);
   const [opsModalGardener, setOpsModalGardener] = useState(null);
   const [opsList, setOpsList] = useState([]);
@@ -319,13 +320,6 @@ export default function LeaderDashboard() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOfflineStatus);
 
-    const interval = setInterval(() => {
-      if (navigator.onLine) {
-        handleSyncQueue();
-        fetchData(startDate, endDate);
-      }
-    }, 30000);
-
     ensureFreshUsersList();
 
     const handleBeforeUnload = (e) => {
@@ -364,7 +358,6 @@ export default function LeaderDashboard() {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOfflineStatus);
-      clearInterval(interval);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('pagehide', handleBeforeUnload);
     };
@@ -377,8 +370,9 @@ export default function LeaderDashboard() {
 
   useOnlineReload(() => fetchData(startDate, endDate), 1000);
 
-  const fetchData = async (nextStart = startDate, nextEnd = endDate) => {
-    const seq = ++fetchSeqRef.current;
+  const fetchData = async (nextStart = startDate, nextEnd = endDate, silent = false) => {
+    const seq = silent ? ++silentFetchSeqRef.current : ++fetchSeqRef.current;
+    const isLatest = silent ? silentFetchSeqRef.current === seq : fetchSeqRef.current === seq;
     const reqStart = nextStart;
     const reqEnd = nextEnd;
 
@@ -406,7 +400,7 @@ export default function LeaderDashboard() {
       }
     }
 
-    if (seq === fetchSeqRef.current && cached) {
+    if (isLatest && cached) {
       setData(cached);
     }
 
@@ -439,7 +433,9 @@ export default function LeaderDashboard() {
       return;
     }
 
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+    }
 
     try {
       const params = new URLSearchParams();
@@ -458,7 +454,7 @@ export default function LeaderDashboard() {
       const json = await res.json();
       if (resMe.ok) {
         const meData = await resMe.json();
-        if (seq === fetchSeqRef.current) {
+        if (isLatest) {
           setCurrentUser(meData.user || null);
         }
       }
@@ -471,7 +467,7 @@ export default function LeaderDashboard() {
         await saveCache('leader_data_latest', json);
       }
 
-      if (seq === fetchSeqRef.current) {
+      if (isLatest) {
         setData(json);
       }
 
@@ -520,11 +516,11 @@ export default function LeaderDashboard() {
       setIsOffline(true);
       touchOfflineSession();
       await requestStoragePersistence().catch(() => {});
-      if (!cached && seq === fetchSeqRef.current) {
+      if (!silent && !cached && isLatest) {
         alert(error.message);
       }
     } finally {
-      if (seq === fetchSeqRef.current) {
+      if (!silent && isLatest) {
         setLoading(false);
       }
       await refreshQueueCount();
@@ -788,39 +784,6 @@ export default function LeaderDashboard() {
       return;
     }
 
-    // Prepare a snapshot to allow revert on error
-    const prevDataSnapshot = data;
-
-    if (previousOrder && previousOrder.status === 'Выполнен') {
-      const orderAmount = Number(previousOrder.priceFact || previousOrder.priceContract || 0);
-      const prevTargets = normalizePaidTargets(previousOrder.paidTo);
-      if (prevTargets.length === 0 && previousOrder.paid) prevTargets.push('GARDENER');
-      const nextTargets = nextValue;
-
-      setData((prev) => {
-        if (!prev || !prev.gardeners) return prev;
-        let deltaTotal = 0;
-        const gardeners = prev.gardeners.map((g) => {
-          if (g.id !== previousOrder.gardenerId) return g;
-          const oldPayout = Number(g.payout || 0);
-          let newPayout = oldPayout;
-
-          if (prevTargets.includes('GARDENER') && !nextTargets.includes('GARDENER')) newPayout += orderAmount;
-          if (!prevTargets.includes('GARDENER') && nextTargets.includes('GARDENER')) newPayout -= orderAmount;
-
-          if (prevTargets.includes('COMPANY') && !nextTargets.includes('COMPANY')) newPayout += orderAmount;
-          if (!prevTargets.includes('COMPANY') && nextTargets.includes('COMPANY')) newPayout -= orderAmount;
-
-          deltaTotal = newPayout - oldPayout;
-          return { ...g, payout: newPayout };
-        });
-
-        const totals = { ...(prev.totals || {}) };
-        totals.payout = Number(totals.payout || 0) + deltaTotal;
-        return { ...prev, gardeners, totals };
-      });
-    }
-
     try {
       const res = await apiFetch('/api/leader/order-paid', {
         method: 'PUT',
@@ -829,11 +792,12 @@ export default function LeaderDashboard() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Ошибка');
+      await fetchData(startDate, endDate, true);
     } catch (err) {
       if (previousOrder) {
         setOrdersList((prev) => prev.map((o) => o.id === orderId ? previousOrder : o));
-        setData(prevDataSnapshot);
       }
+      await fetchData(startDate, endDate, true);
       alert(err.message || 'Ошибка изменения статуса выплаты');
     }
   };
@@ -1014,11 +978,9 @@ export default function LeaderDashboard() {
                       setStartDate(start.toISOString().slice(0, 10));
                       setEndDate(end.toISOString().slice(0, 10));
                     } else if (type === 'year') {
-                      const now = new Date();
-                      const start = new Date(now.getFullYear(), 0, 1);
-                      const end = new Date(now.getFullYear(), 11, 31);
-                      setStartDate(start.toISOString().slice(0, 10));
-                      setEndDate(end.toISOString().slice(0, 10));
+                      const year = new Date().getFullYear();
+                      setStartDate(`${year}-01-01`);
+                      setEndDate(`${year}-12-31`);
                     }
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${range === type ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}
@@ -1096,17 +1058,17 @@ export default function LeaderDashboard() {
               <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
                 <div className="text-xs uppercase tracking-wide text-slate-500">К выплате</div>
                 <div className="text-2xl font-bold text-violet-700 mt-2">{formatMoney(summary.payout)}</div>
-                <div className="text-[11px] text-slate-500 mt-1">Заработано + премии − штрафы − списания − долг садовника фирме.</div>
+                <div className="text-[11px] text-slate-500 mt-1">ЗП + премии − штрафы − списания.</div>
               </div>
-              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" title="Ожидаемая выручка компании по запланированным заказам с завтрашнего дня (за вычетом доли садовника)">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm" title="Сумма договоров по заказам со статусом «Выполнен» за выбранный период">
                 <div className="text-xs uppercase tracking-wide text-slate-500">Прогноз продаж</div>
                 <div className="text-2xl font-bold text-blue-700 mt-2">{formatMoney(summary.forecast)}</div>
-                <div className="text-[11px] text-slate-500 mt-1">Ожидаемая выручка компании по запланированным заказам с завтрашнего дня (за вычетом доли садовника)</div>
+                <div className="text-[11px] text-slate-500 mt-1">Сумма договоров по выполненным заказам за выбранный период</div>
               </div>
             </div>
  
             <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3 text-xs text-slate-600">
-              Как считается кошелёк: выручка фирмы = выполненные заказы − одобренные траты; «К выплате» = заработано + премии − штрафы − списания − долг садовников фирме.
+              Как считается кошелёк: выручка = Σ priceFact по выполненным заказам; «Долг фирме» = Σ companyShare без «Садовник оплатил фирме» + штрафы − списания; «ЗП» = Σ employeeSalary без «Выплачено садовнику» + премии − штрафы − списания.
             </div>
  
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-2">
@@ -1117,12 +1079,11 @@ export default function LeaderDashboard() {
                   <thead>
                     <tr className="bg-slate-50 text-slate-600 text-left">
                       <th className="px-2 py-1.5 font-semibold">Садовник</th>
-                      <th className="px-2 py-1.5 font-semibold">Комментарии по дням</th>
                       <th className="px-2 py-1.5 font-semibold">Заказы</th>
                       <th className="px-2 py-1.5 font-semibold">Заработано</th>
                       <th className="px-2 py-1.5 font-semibold">Долг фирме</th>
                       <th className="px-2 py-1.5 font-semibold">Начислено</th>
-                      <th className="px-2 py-1.5 font-semibold">К выплате</th>
+                      <th className="px-2 py-1.5 font-semibold">ЗП</th>
                       <th className="px-2 py-1.5 font-semibold">Премия ₽</th>
                       <th className="px-2 py-1.5 font-semibold">Штраф ₽</th>
                       <th className="px-2 py-1.5 font-semibold">Списание ₽</th>
@@ -1132,29 +1093,11 @@ export default function LeaderDashboard() {
                   </thead>
                   <tbody>
                     {(data.gardeners || []).map((g) => {
-                      const gardenerComments = (data.dayComments || []).filter(c => c.gardenerId === g.id);
                       return (
                       <tr key={g.id} className="border-t border-slate-100 align-top">
                         <td className="px-2 py-2">
                           <div className="font-semibold text-slate-800">{g.name}</div>
                           <div className="text-xs text-slate-500">{g.phone}</div>
-                        </td>
-                        <td className="px-2 py-2 max-w-xs">
-                          {gardenerComments.length === 0 ? (
-                            <span className="text-slate-400 text-[11px]">—</span>
-                          ) : (
-                            <div className="space-y-1 max-h-24 overflow-y-auto">
-                              {gardenerComments.map((c) => (
-                                <div key={c.id} className={`p-1.5 rounded border text-[11px] ${c.completed ? 'bg-slate-100 text-slate-500 border-slate-200' : 'bg-emerald-50 text-emerald-950 border-emerald-200'}`}>
-                                  <span className="font-bold text-emerald-800">
-                                    📅 {c.date ? new Date(c.date).toLocaleDateString('ru-RU') : ''}:
-                                  </span>{' '}
-                                  <span>{c.text}</span>
-                                  {c.completed && <span className="ml-1 font-semibold text-emerald-700">✓ Выполнено</span>}
-                                </div>
-                              ))}
-                            </div>
-                          )}
                         </td>
                         <td className="px-2 py-2">{g.totalOrders}</td>
                         <td className="px-2 py-2 text-emerald-700 font-semibold">{formatMoney(g.revenue)}</td>
@@ -1551,18 +1494,19 @@ export default function LeaderDashboard() {
                     };
 
                     return (
-                      <li
-                        key={o.id}
-                        className="border p-3 rounded-lg cursor-pointer hover:bg-slate-50 transition-colors"
-                        onClick={() => setSelectedOrder(o)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedOrder(o); }}}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`Открыть заказ ${o.id}`}
-                      >
+                      <li key={o.id} className="border p-3 rounded-lg transition-colors">
                         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                           <div>
-                            <div className="text-sm font-medium">{new Date(o.date).toLocaleDateString('ru-RU')} — {o.clientName} — {o.status}</div>
+                            <div
+                              className="text-sm font-medium cursor-pointer rounded hover:text-emerald-800"
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Открыть заказ ${o.id}`}
+                              onClick={() => setSelectedOrder(o)}
+                              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedOrder(o); }}}
+                            >
+                              {new Date(o.date).toLocaleDateString('ru-RU')} — {o.clientName} — {o.status}
+                            </div>
                             {o.address && <div className="text-xs text-slate-600 mt-0.5">📍 <a href={`https://yandex.ru/maps/?text=${encodeURIComponent(o.district ? `${o.district}, ${o.address}` : o.address)}`} target="_blank" rel="noopener noreferrer" className="text-emerald-700 underline font-medium">{o.district ? `${o.district} • ${o.address}` : o.address}</a></div>}
                             {o.refusalReason && <div className="text-xs text-rose-600 font-medium mt-0.5">Причина отказа: {o.refusalReason}</div>}
                             {o.completionComment && <div className="text-xs text-emerald-800 font-medium mt-0.5">Комментарий садовника: {o.completionComment}</div>}
