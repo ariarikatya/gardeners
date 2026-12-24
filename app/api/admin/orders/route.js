@@ -481,6 +481,8 @@ export async function POST(req) {
         serviceName: serviceName || undefined,
         executor: gardenerName || undefined,
         approxWhere: district || undefined,
+        priceContract: priceContract || undefined,
+        priceFact: priceFact || undefined,
       };
 
       try {
@@ -892,12 +894,6 @@ export async function PUT(req) {
            try {
              await amoApi.updateLeadStage(amoLeadId, serviceName, action);
              console.log(`✅ AmoCRM lead stage updated for order ${order.id}: ${action}`);
-             // budget patch
-             try {
-               // For non-complete keep contract price; for refusal keep existing contract (do not switch to fact)
-               const b = (action === 'complete') ? Number((updateData.priceFact ?? order.priceFact ?? existing?.priceFact) || (updateData.priceContract ?? order.priceContract ?? existing?.priceContract) || 0) : Number((updateData.priceContract ?? order.priceContract ?? existing?.priceContract) || 0);
-               await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(amoLeadId), budget: b }]) });
-             } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
              if (action === 'refusal') {
                const reason = updateData.refusalReason || order.refusalReason || '';
                if (reason) await amoApi.addNoteToLead(amoLeadId, 'Отказ: ' + reason);
@@ -940,6 +936,21 @@ export async function PUT(req) {
              console.error(`[external-amocrm] AmoCRM status update failed for order ${order.id}:`, e.message);
            }
          }
+       }
+
+      if (amoLeadId) {
+        const finalStatus = updateData.status || existing.status;
+        const budget = finalStatus === 'Выполнен' ? (targetPriceFact || targetPriceContract) : targetPriceContract;
+        try {
+          await amoApi.apiRequest('/api/v4/leads', { method: 'PATCH', body: JSON.stringify([{ id: Number(amoLeadId), budget }]) });
+        } catch (e) { console.error('[external-amocrm] budget patch failed:', e.message); }
+      }
+
+      if (amoLeadId && updateData.gardenerId !== undefined && updateData.gardenerId !== existing?.gardenerId) {
+        try {
+          const g = await prisma.gardener.findUnique({ where: { id: updateData.gardenerId } });
+          if (g && g.name) await amoApi.setLeadExecutor(amoLeadId, g.name);
+        } catch (e) { console.error('[external-amocrm] executor failed:', e.message); }
       }
 
       if (false && updateData.status === 'Отменен' && amoLeadId) { // отключено: теперь обрабатывается action='refusal' выше
