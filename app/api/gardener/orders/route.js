@@ -210,6 +210,21 @@ export async function PUT(req) {
           if (g && g.name) await amoApi.setLeadExecutor(updated.amoDealId, g.name, 'Выполнен');
         } catch (e) { console.error('[external-amocrm] executor failed:', e.message); }
         try {
+          if (updated.amoDealId) {
+            const lead = await amoApi.apiRequest('/api/v4/leads/' + updated.amoDealId + '?with=contacts');
+            const contactId = lead?._embedded?.contacts?.[0]?.id;
+            if (contactId) {
+              await amoApi.setContactClientFields(contactId, {
+                phone: updated.clientPhone,
+                address: updated.address,
+                district: updated.district,
+              });
+            }
+          }
+        } catch (e) {
+          console.error('[external-amocrm] setContactClientFields failed:', e.message);
+        }
+        try {
           const workTypes = svc ? [svc] : [];
           if (workTypes.length > 0) await amoApi.setLeadWorkTypes(updated.amoDealId, workTypes, 'Выполнен');
         } catch (e) { console.error('[external-amocrm] worktypes failed:', e.message); }
